@@ -1,0 +1,35 @@
+name: Build MBG Tube Windows
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      HAS_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Set version
+        shell: bash
+        run: npm version "1.${{ github.run_number }}.0" --no-git-tag-version
+      - run: npm install
+      - run: npm run dist
+      - name: Package outputs
+        shell: bash
+        run: |
+          mkdir out
+          cp dist/MBG-Tube-Windows.exe out/
+          SIZE=$(stat -c%s out/MBG-Tube-Windows.exe)
+          echo "{\"version\":\"1.${{ github.run_number }}\",\"exe\":\"MBG-Tube-Windows.exe\",\"size\":$SIZE,\"date\":\"$(date -u +%FT%TZ)\"}" > out/version.json
+      - uses: actions/upload-artifact@v4
+        with: { name: MBG-Tube-Windows, path: out/* }
+      - name: Publish to releases repo
+        if: env.HAS_TOKEN == 'true'
+        shell: bash
+        env: { TOKEN: "${{ secrets.RELEASES_TOKEN }}" }
+        run: |
+          git clone "https://x-access-token:${TOKEN}@github.com/basemmbgai-beep/mbg-tube-releases.git" rel
+          mkdir -p rel/windows && cp out/* rel/windows/
+          cd rel && git config user.name "mbg-bot" && git config user.email "bot@users.noreply.github.com"
+          git add windows && git commit -m "Windows ${{ github.run_number }}" && git push
