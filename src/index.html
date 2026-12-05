@@ -16,11 +16,12 @@ body.mini .bar.min{display:flex;position:fixed;bottom:4px;left:4px;right:4px;mar
 #sg .t,#sg .v{padding:8px 12px;cursor:pointer;display:flex;gap:10px;align-items:center;font-size:14px}
 #sg .t:hover,#sg .v:hover{background:#185FA5}#sg .v img{width:96px;height:54px;object-fit:cover;border-radius:6px}#sg small{color:var(--mu)}#sg hr{border:0;border-top:1px solid #1d4a78;margin:0}
 </style></head><body>
-<header style="position:relative"><button id="hb" title="رجوع">→ رجوع</button><b>MBG Tube</b><input id="q" placeholder="ابحث في يوتيوب" autocomplete="off"><button id="go">بحث</button><button id="set">⚙</button></header>
+<header style="position:relative"><button id="hb" title="رجوع">→ رجوع</button><b>MBG Tube</b><input id="q" placeholder="ابحث في يوتيوب" autocomplete="off"><button id="go">بحث</button><button id="fvs">★ المفضلة</button><button id="set">⚙</button></header>
 <div id="sg"></div>
 <div id="list"></div>
 <div id="pl"><video id="v" controls autoplay></video>
 <div id="ttl" style="font-weight:600"></div>
-<div class="bar full"><button id="back">رجوع</button><select id="ql"></select><button id="rep">تكرار</button><select id="cc"></select><select id="tl" style="display:none"></select><button id="dlv">تحميل فيديو</button><button id="dla">تحميل MP3</button><span id="st" style="color:var(--mu);font-size:13px"></span><button id="mn">نافذة مصغّرة</button></div>
+<div class="bar full"><button id="back">رجوع</button><select id="ql"></select><button id="rep">تكرار</button><select id="cc"></select><select id="tl" style="display:none"></select><button id="dlv">تحميل فيديو</button><button id="dla">تحميل MP3</button><span id="st" style="color:var(--mu);font-size:13px"></span><button id="fv">♡ مفضلة</button><button id="fl">＋ إلى قائمة</button><button id="mn">نافذة مصغّرة</button></div>
 <div class="bar min"><button id="mx">تكبير</button></div></div>
+<div id="dlg" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;align-items:center;justify-content:center"><div id="dbox" style="background:#12304F;padding:16px;border-radius:12px;min-width:300px;max-width:90vw;max-height:80vh;overflow:auto"></div></div>
 <script src="app.js"></script></body></html>

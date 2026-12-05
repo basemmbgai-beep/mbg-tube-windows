@@ -103,6 +103,9 @@ ipcMain.handle('play', async (_e, id) => {
   const captions = { tracks: (cc.caption_tracks || []).map(x => ({ code: x.language_code, name: x.name?.text || x.language_code, url: x.base_url })), tl: (cc.translation_languages || []).map(l => ({ code: l.language_code, name: l.language_name?.text || l.language_code })) };
   return { id, mpd, url, client, title: info.basic_info.title, channel: info.basic_info.author, related, captions };
 });
+const favPath = path.join(app.getPath('userData'), 'favorites.json');
+ipcMain.handle('fav:get', () => { try { return JSON.parse(fs.readFileSync(favPath, 'utf8')); } catch { return null; } });
+ipcMain.handle('fav:set', (_e, f) => { try { fs.writeFileSync(favPath, JSON.stringify(f)); return true; } catch { return false; } });
 ipcMain.handle('cfg:get', () => cfg);
 ipcMain.handle('cfg:set', (_e, patch) => { Object.assign(cfg, patch); save(); return cfg; });
 ipcMain.handle('mini', (_e, on) => setMini(on));

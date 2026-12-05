@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld('mbg', {
   version: () => ipcRenderer.invoke('version'), checkUpdate: () => ipcRenderer.invoke('update:check'), installUpdate: e => ipcRenderer.invoke('update:install', e),
   getCc: o => ipcRenderer.invoke('cc:get', o), download: o => ipcRenderer.invoke('download', o), reveal: f => ipcRenderer.invoke('reveal', f),
   onDl: f => ipcRenderer.on('dl-progress', (_e, v) => f(v)),
+  favGet: () => ipcRenderer.invoke('fav:get'), favSet: f => ipcRenderer.invoke('fav:set', f),
   onMini: f => ipcRenderer.on('mini-state', (_e, v) => f(v))
 });
