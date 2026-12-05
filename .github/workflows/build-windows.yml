@@ -21,15 +21,20 @@ jobs:
           mkdir out
           cp dist/MBG-Tube-Setup.exe out/
           SIZE=$(stat -c%s out/MBG-Tube-Setup.exe)
-          echo "{\"version\":\"1.${{ github.run_number }}\",\"exe\":\"MBG-Tube-Setup.exe\",\"size\":$SIZE,\"date\":\"$(date -u +%FT%TZ)\"}" > out/version.json
+          URL="https://github.com/basemmbgai-beep/mbg-tube-releases/releases/download/windows/MBG-Tube-Setup.exe"
+          echo "{\"version\":\"1.${{ github.run_number }}\",\"exe\":\"MBG-Tube-Setup.exe\",\"url\":\"$URL\",\"size\":$SIZE,\"date\":\"$(date -u +%FT%TZ)\"}" > out/version.json
       - uses: actions/upload-artifact@v4
         with: { name: MBG-Tube-Windows, path: out/* }
-      - name: Publish to releases repo
+      - name: Publish release asset and version.json
         if: env.HAS_TOKEN == 'true'
         shell: bash
-        env: { TOKEN: "${{ secrets.RELEASES_TOKEN }}" }
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
-          git clone "https://x-access-token:${TOKEN}@github.com/basemmbgai-beep/mbg-tube-releases.git" rel
-          mkdir -p rel/windows && cp out/* rel/windows/
+          R=basemmbgai-beep/mbg-tube-releases
+          gh release view windows -R $R >/dev/null 2>&1 || gh release create windows -R $R --title "MBG Tube Windows" --notes "Latest Windows installer"
+          gh release upload windows out/MBG-Tube-Setup.exe -R $R --clobber
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/$R.git" rel
+          mkdir -p rel/windows && cp out/version.json rel/windows/version.json && git -C rel rm -q --ignore-unmatch windows/MBG-Tube-Setup.exe
           cd rel && git config user.name "mbg-bot" && git config user.email "bot@users.noreply.github.com"
-          git add windows && git commit -m "Windows ${{ github.run_number }}" && git push
+          git add -A && git commit -m "Windows ${{ github.run_number }}" && git push

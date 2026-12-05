@@ -67,10 +67,10 @@ ipcMain.handle('mini', (_e, on) => setMini(on));
 ipcMain.handle('version', () => VERSION);
 ipcMain.handle('update:check', async () => {
   const j = await getJson(UPDATE_BASE + 'version.json');
-  return { current: VERSION, latest: j.version, newer: cmp(j.version, VERSION) > 0, exe: j.exe || 'MBG-Tube-Setup.exe', size: j.size };
+  return { current: VERSION, latest: j.version, newer: cmp(j.version, VERSION) > 0, exe: j.url || (UPDATE_BASE + (j.exe || 'MBG-Tube-Setup.exe')), size: j.size };
 });
 ipcMain.handle('update:install', async (_e, exe) => {
-  const setup = path.join(os.tmpdir(), 'MBG-Tube-Setup.exe'); await download(UPDATE_BASE + exe, setup);
+  const setup = path.join(os.tmpdir(), 'MBG-Tube-Setup.exe'); await download(exe, setup);
   const bat = path.join(os.tmpdir(), 'mbg-update.bat');
   if (process.env.PORTABLE_EXECUTABLE_FILE) { shell.openPath(setup); app.quit(); return 'setup'; }
   fs.writeFileSync(bat, `@echo off\r\ntimeout /t 2 /nobreak >nul\r\n"${setup}" /S\r\nstart "" "${process.execPath}"\r\n`);
