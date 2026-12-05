@@ -1,11 +1,14 @@
 const $ = id => document.getElementById(id); let player, cur = null, ccBlob = null, repeat = false, cfg = {};
-function show(items) { $('list').style.display = 'grid'; $('pl').style.display = 'none'; $('list').innerHTML = ''; items.forEach(v => { const d = document.createElement('div'); d.className = 'c'; d.innerHTML = `<img src="${v.thumb}"><div>${esc(v.title)}<br><small>${esc(v.channel)} ${esc(v.dur)}</small></div>`; d.onclick = () => play(v.id); $('list').appendChild(d); }); }
+const hist = [];
+function show(items, keep) { if (!keep) hist.push({ t: 'l', items }); render(items); }
+function render(items) { $('list').style.display = 'grid'; $('pl').style.display = 'none'; $('list').innerHTML = ''; items.forEach(v => { const d = document.createElement('div'); d.className = 'c'; d.innerHTML = `<img src="${v.thumb}"><div>${esc(v.title)}<br><small>${esc(v.channel)} ${esc(v.dur)}</small></div>`; d.onclick = () => play(v.id); $('list').appendChild(d); }); }
 function esc(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function nativePlay(r) {
   if (player) { try { player.reset(); } catch {} player = null; }
   const v = $('v'); v.src = r.url; v.play().catch(() => {}); $('ql').innerHTML = '<option>تلقائي</option>';
 }
 async function play(id) {
+  if (!hist.length || hist[hist.length - 1].t !== 'p') hist.push({ t: 'p' });
   $('list').style.display = 'none'; $('pl').style.display = 'block'; $('ttl').textContent = 'جارٍ التحميل…';
   let r; try { r = await mbg.play(id); } catch (e) { $('ttl').textContent = 'تعذّر التشغيل: ' + String(e.message || e).replace(/^Error invoking remote method 'play': (Error: )?/, ''); return; }
   cur = r; $('ttl').textContent = r.title + ' — ' + r.channel + (r.client ? ' [' + r.client + ']' : '');
@@ -21,7 +24,14 @@ $('v').onerror = () => { const c = $('v').error; if (c && !player) $('ttl').text
 $('v').onended = () => { if (repeat) { $('v').currentTime = 0; $('v').play(); } else if (cfg.autoplay === 'related' && cur?.related?.length) play(cur.related[0].id); };
 $('rep').onclick = () => { repeat = !repeat; $('rep').classList.toggle('on', repeat); };
 $('go').onclick = async () => show(await mbg.search($('q').value)); $('q').onkeydown = e => { if (e.key === 'Enter') $('go').click(); };
-$('back').onclick = () => { $('v').pause(); $('list').style.display = 'grid'; $('pl').style.display = 'none'; };
+function goBack() {
+  if (hist.length < 2 && hist[hist.length - 1]?.t !== 'p') return;
+  const cur = hist.pop(); if (cur.t === 'p') { try { $('v').pause(); } catch {} }
+  const prev = hist[hist.length - 1]; if (prev && prev.t === 'l') render(prev.items);
+}
+$('back').onclick = goBack; $('hb').onclick = goBack;
+document.addEventListener('mouseup', e => { if (e.button === 3) { e.preventDefault(); goBack(); } });
+document.addEventListener('keydown', e => { if (e.altKey && e.key === 'ArrowLeft') goBack(); });
 $('mn').onclick = () => mbg.mini(true); $('mx').onclick = () => mbg.mini(false);
 $('set').onclick = async () => {
   const a = confirm('نافذة مصغّرة فوق الساعة؟ (موافق = فوق الساعة، إلغاء = فوق أيقونات البرنامج)'); cfg = await mbg.setCfg({ miniAnchor: a ? 'clock' : 'icons' });
