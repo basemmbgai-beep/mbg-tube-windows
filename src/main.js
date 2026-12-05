@@ -65,17 +65,14 @@ ipcMain.handle('cfg:get', () => cfg);
 ipcMain.handle('cfg:set', (_e, patch) => { Object.assign(cfg, patch); save(); return cfg; });
 ipcMain.handle('mini', (_e, on) => setMini(on));
 ipcMain.handle('version', () => VERSION);
+const { autoUpdater } = require('electron-updater');
+autoUpdater.autoDownload = false; autoUpdater.autoInstallOnAppQuit = false;
+autoUpdater.on('download-progress', p => { if (win) win.setTitle('MBG Tube — تحديث ' + Math.round(p.percent) + '%'); });
 ipcMain.handle('update:check', async () => {
-  const j = await getJson(UPDATE_BASE + 'version.json');
-  return { current: VERSION, latest: j.version, newer: cmp(j.version, VERSION) > 0, exe: j.url || (UPDATE_BASE + (j.exe || 'MBG-Tube-Setup.exe')), size: j.size };
+  try { const r = await autoUpdater.checkForUpdates(); return { current: VERSION, latest: r?.updateInfo?.version, newer: !!r?.isUpdateAvailable }; }
+  catch (e) { return { current: VERSION, newer: false, error: String(e.message || e).slice(0, 150) }; }
 });
-ipcMain.handle('update:install', async (_e, exe) => {
-  const setup = path.join(os.tmpdir(), 'MBG-Tube-Setup.exe'); await download(exe, setup);
-  const bat = path.join(os.tmpdir(), 'mbg-update.bat');
-  if (process.env.PORTABLE_EXECUTABLE_FILE) { shell.openPath(setup); app.quit(); return 'setup'; }
-  fs.writeFileSync(bat, `@echo off\r\ntimeout /t 2 /nobreak >nul\r\n"${setup}" /S\r\nstart "" "${process.execPath}"\r\n`);
-  cp.spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore' }).unref(); app.quit(); return 'ok';
-});
+ipcMain.handle('update:install', async () => { await autoUpdater.downloadUpdate(); autoUpdater.quitAndInstall(true, true); return 'ok'; });
 function cmp(a, b) { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
 function getJson(u) { return new Promise((res, rej) => https.get(u, r => { let s = ''; r.on('data', c => s += c); r.on('end', () => { try { res(JSON.parse(s)); } catch (e) { rej(e); } }); }).on('error', rej)); }
 function download(u, dest) { return new Promise((res, rej) => https.get(u, r => { if (r.statusCode >= 300 && r.headers.location) return download(r.headers.location, dest).then(res, rej); const f = fs.createWriteStream(dest); r.pipe(f); f.on('finish', () => f.close(res)); }).on('error', rej)); }

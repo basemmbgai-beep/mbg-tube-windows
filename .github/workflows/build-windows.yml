@@ -20,6 +20,8 @@ jobs:
         run: |
           mkdir out
           cp dist/MBG-Tube-Setup.exe out/
+          cp dist/MBG-Tube-Setup.exe.blockmap out/ || true
+          cp dist/latest.yml out/
           SIZE=$(stat -c%s out/MBG-Tube-Setup.exe)
           URL="https://github.com/basemmbgai-beep/mbg-tube-releases/releases/download/windows/MBG-Tube-Setup.exe"
           echo "{\"version\":\"1.${{ github.run_number }}\",\"exe\":\"MBG-Tube-Setup.exe\",\"url\":\"$URL\",\"size\":$SIZE,\"date\":\"$(date -u +%FT%TZ)\"}" > out/version.json
@@ -33,7 +35,8 @@ jobs:
         run: |
           R=basemmbgai-beep/mbg-tube-releases
           gh release view windows -R $R >/dev/null 2>&1 || gh release create windows -R $R --title "MBG Tube Windows" --notes "Latest Windows installer"
-          gh release upload windows out/MBG-Tube-Setup.exe -R $R --clobber
+          gh release upload windows out/MBG-Tube-Setup.exe out/latest.yml -R $R --clobber
+          [ -f out/MBG-Tube-Setup.exe.blockmap ] && gh release upload windows out/MBG-Tube-Setup.exe.blockmap -R $R --clobber || true
           git clone "https://x-access-token:${GH_TOKEN}@github.com/$R.git" rel
           mkdir -p rel/windows && cp out/version.json rel/windows/version.json && git -C rel rm -q --ignore-unmatch windows/MBG-Tube-Setup.exe
           cd rel && git config user.name "mbg-bot" && git config user.email "bot@users.noreply.github.com"
