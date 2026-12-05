@@ -16,7 +16,7 @@ async function play(id) {
   if (!r.mpd) { if (r.url) nativePlay(r); return; }
   const url = URL.createObjectURL(new Blob([r.mpd], { type: 'application/dash+xml' }));
   if (player) { try { player.reset(); } catch {} } player = dashjs.MediaPlayer().create(); player.initialize($('v'), url, true);
-  player.on('error', ev => { const m = ev?.error?.message || ev?.error?.code || 'dash'; if (r.url) { $('ttl').textContent += ' — تبديل لتشغيل بسيط (' + m + ')'; nativePlay(r); } else $('ttl').textContent = 'خطأ في التشغيل: ' + m; });
+  player.on('error', ev => { const m = String(ev?.error?.message || ev?.error?.code || 'dash').slice(0, 120); if (r.url) { $('ttl').textContent += ' — تبديل لتشغيل بسيط (' + m + ')'; nativePlay(r); } else $('ttl').textContent = 'خطأ في التشغيل: ' + m; });
   player.on('streamInitialized', () => { const q = $('ql'); q.innerHTML = '<option value="-1">تلقائي</option>'; player.getBitrateInfoListFor('video').forEach((b, i) => q.innerHTML += `<option value="${i}">${b.height}p</option>`); });
 }
 $('ql').onchange = e => { if (!player) return; const i = +e.target.value; player.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: i < 0 } } } }); if (i >= 0) player.setQualityFor('video', i); };

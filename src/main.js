@@ -36,6 +36,48 @@ ipcMain.handle('home', async () => {
   }
   return out;
 });
+
+const http = require('http'); const { Readable } = require('stream');
+const UA = {
+  WEB: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  ANDROID_VR: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+  ANDROID: 'com.google.android.youtube/19.44.38 (Linux; U; Android 11) gzip',
+  IOS: 'com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)',
+  TV: 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version', WEB_EMBEDDED: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+};
+function mediaHeaders() { const h = { 'User-Agent': UA[goodClient] || UA.WEB, Accept: '*/*' }; if (goodClient === 'WEB' || goodClient === 'WEB_EMBEDDED') { h.Origin = 'https://www.youtube.com'; h.Referer = 'https://www.youtube.com/'; } return h; }
+let proxyPort = 0;
+function startProxy() {
+  return new Promise(res => {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,OPTIONS', 'Access-Control-Expose-Headers': '*' };
+    const srv = http.createServer(async (req, rsp) => {
+      if (req.method === 'OPTIONS') { rsp.writeHead(204, cors); return rsp.end(); }
+      try {
+        const u = new URL(req.url, 'http://x').searchParams.get('u'); if (!u || !/^https:\/\/[^/]*googlevideo\.com\//.test(u)) { rsp.writeHead(400, cors); return rsp.end(); }
+        const h = mediaHeaders(); if (req.headers.range) h.Range = req.headers.range;
+        const ac = new AbortController(); rsp.on('close', () => ac.abort());
+        const r = await fetch(u, { headers: h, signal: ac.signal }); const out = Object.assign({}, cors);
+        for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) if (r.headers.get(k)) out[k] = r.headers.get(k);
+        rsp.writeHead(r.status, out); if (!r.body) return rsp.end(); Readable.fromWeb(r.body).on('error', () => rsp.end()).pipe(rsp);
+      } catch (e) { try { rsp.writeHead(502, cors); rsp.end(String(e.message || e)); } catch {} }
+    });
+    srv.listen(0, '127.0.0.1', () => { proxyPort = srv.address().port; res(); });
+  });
+}
+const viaProxy = u => `http://127.0.0.1:${proxyPort}/p?u=${encodeURIComponent(u)}`;
+async function fetchChunked(url, dest, onBytes) {
+  const u0 = new URL(url); let total = +u0.searchParams.get('clen') || 0;
+  if (!total) { const r = await fetch(url, { headers: Object.assign(mediaHeaders(), { Range: 'bytes=0-0' }) }); const cr = r.headers.get('content-range'); total = cr ? +cr.split('/')[1] : 0; }
+  if (!total) throw new Error('حجم الملف غير معروف');
+  const ws = fs.createWriteStream(dest); let pos = 0; const CH = 8 * 1024 * 1024;
+  while (pos < total) {
+    const end = Math.min(pos + CH, total) - 1; const u = new URL(url); u.searchParams.set('range', pos + '-' + end);
+    const r = await fetch(u, { headers: mediaHeaders() }); if (!r.ok) { ws.destroy(); throw new Error('HTTP ' + r.status + ' عند التحميل'); }
+    const buf = Buffer.from(await r.arrayBuffer()); if (!ws.write(buf)) await new Promise(rs => ws.once('drain', rs)); pos += buf.length; onBytes(pos, total);
+    if (!buf.length) break;
+  }
+  await new Promise(rs => ws.end(rs));
+}
 const CLIENTS = ['WEB', 'ANDROID_VR', 'TV', 'IOS', 'WEB_EMBEDDED'];
 let goodClient = null;
 async function loadInfo(t, id) {
@@ -47,8 +89,8 @@ async function loadInfo(t, id) {
       if (st && st !== 'OK') { errs.push(client + ': ' + (info.playability_status.reason || st)); continue; }
       if (!info.streaming_data) { errs.push(client + ': no streams'); continue; }
       let mpd = null, url = null;
-      try { mpd = await info.toDash(); } catch (e) { errs.push(client + ' dash: ' + e.message); }
-      try { const f = info.chooseFormat({ type: 'video+audio', quality: 'best', client }); url = await f.decipher(t.session.player); } catch (e) { errs.push(client + ' url: ' + e.message); }
+      try { mpd = await info.toDash({ url_transformer: u => new URL(viaProxy(u.toString())) }); } catch (e) { errs.push(client + ' dash: ' + e.message); }
+      try { const f = info.chooseFormat({ type: 'video+audio', quality: 'best', client }); url = viaProxy(await f.decipher(t.session.player)); } catch (e) { errs.push(client + ' url: ' + e.message); }
       if (mpd || url) { goodClient = client; return { info, mpd, url, client }; }
     } catch (e) { errs.push(client + ': ' + String(e.message || e).slice(0, 80)); }
   }
@@ -92,22 +134,25 @@ ipcMain.handle('download', async (e, { id, kind, quality, title }) => {
   const dir = app.getPath('downloads'), tmp = os.tmpdir();
   const safe = (title || id).replace(/[\\/:*?"<>|]/g, '_').slice(0, 80).trim() || id;
   const mb = n => (n / 1048576).toFixed(1) + ' MB';
-  const a = path.join(tmp, `mbg-${id}-a.m4a`), v = path.join(tmp, `mbg-${id}-v.mp4`);
+  const a = path.join(tmp, `mbg-${id}-a.bin`), v = path.join(tmp, `mbg-${id}-v.bin`);
   try {
+    send('تجهيز الرابط…'); const { info, client } = await loadInfo(t, id);
+    const urlOf = async f => await f.decipher(t.session.player);
     send('تحميل الصوت…');
-    await saveStream(await t.download(id, { type: 'audio', quality: 'best', format: 'mp4', client: goodClient || 'WEB' }), a, n => send('تحميل الصوت ' + mb(n)));
+    let af; try { af = info.chooseFormat({ type: 'audio', quality: 'best', format: 'mp4', client }); } catch { af = info.chooseFormat({ type: 'audio', quality: 'best', client }); }
+    await fetchChunked(await urlOf(af), a, (n, tot) => send('تحميل الصوت ' + mb(n) + ' / ' + mb(tot)));
     let out;
     if (kind === 'mp3') {
       out = path.join(dir, safe + '.mp3'); send('تحويل إلى MP3…');
       await runFfmpeg(['-i', a, '-vn', '-codec:a', 'libmp3lame', '-b:a', '192k', out]);
     } else {
-      let s; try { s = await t.download(id, { type: 'video', quality: quality || 'best', format: 'mp4', client: goodClient || 'WEB' }); } catch { s = await t.download(id, { type: 'video', quality: 'best', format: 'mp4', client: goodClient || 'WEB' }); }
-      await saveStream(s, v, n => send('تحميل الفيديو ' + mb(n)));
+      let vf; try { vf = info.chooseFormat({ type: 'video', quality: quality || 'best', format: 'mp4', client }); } catch { vf = info.chooseFormat({ type: 'video', quality: 'best', client }); }
+      await fetchChunked(await urlOf(vf), v, (n, tot) => send('تحميل الفيديو ' + mb(n) + ' / ' + mb(tot)));
       out = path.join(dir, safe + '.mp4'); send('دمج الصوت والصورة…');
-      await runFfmpeg(['-i', v, '-i', a, '-c', 'copy', '-movflags', '+faststart', out]);
+      await runFfmpeg(['-i', v, '-i', a, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out]);
     }
     send('تم الحفظ في التنزيلات', true); return out;
-  } catch (err) { send('فشل التحميل: ' + (err.message || err).toString().slice(0, 120), true); throw err; }
+  } catch (err) { send('فشل التحميل: ' + (err.message || err).toString().slice(0, 160), true); throw err; }
   finally { for (const f of [a, v]) fs.unlink(f, () => {}); }
 });
 ipcMain.handle('reveal', (_e, f) => shell.showItemInFolder(f));
@@ -131,9 +176,6 @@ function createWindow() {
   win.removeMenu(); win.loadFile(path.join(__dirname, 'index.html'));
 }
 app.whenReady().then(() => {
-  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['*://*.googlevideo.com/*', '*://*.youtube.com/*'] }, (d, cb) => {
-    d.requestHeaders['Origin'] = 'https://www.youtube.com'; d.requestHeaders['Referer'] = 'https://www.youtube.com/'; cb({ requestHeaders: d.requestHeaders });
-  });
-  createWindow();
+  startProxy().then(createWindow);
 });
 app.on('window-all-closed', () => app.quit());
