@@ -14,29 +14,52 @@ async function innertube() {
   return yt;
 }
 function vid(n) {
-  const id = n.id || n.video_id; if (!id) return null;
-  return { id, title: n.title?.text || n.title?.toString?.() || '', channel: n.author?.name || '', thumb: (n.thumbnails || n.thumbnail || [])[0]?.url || `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, dur: n.duration?.text || '' };
+  const id = n.video_id || n.id || n.content_id; if (!id || String(id).length !== 11) return null;
+  const title = n.title?.text ?? (typeof n.title === 'string' ? n.title : '') ?? '';
+  const channel = n.author?.name ?? n.metadata?.metadata?.metadata_rows?.[0]?.metadata_parts?.[0]?.text?.text ?? '';
+  return { id, title: title || n.metadata?.title?.text || '', channel, thumb: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, dur: n.duration?.text || n.length_text?.text || '' };
 }
 ipcMain.handle('search', async (_e, q) => {
   const t = await innertube(); const r = await t.search(q, { type: 'video' });
-  return (r.results || []).filter(x => x.type === 'Video').map(vid).filter(Boolean);
+  return (r.results || []).map(vid).filter(Boolean);
 });
 ipcMain.handle('suggest', async (_e, q) => {
   const t = await innertube();
   const [s, r] = await Promise.all([t.getSearchSuggestions(q).catch(() => []), t.search(q, { type: 'video' }).catch(() => null)]);
-  return { texts: (s || []).slice(0, 6), videos: ((r && r.results) || []).filter(x => x.type === 'Video').map(vid).filter(Boolean).slice(0, 4) };
+  return { texts: (s || []).slice(0, 6), videos: ((r && r.results) || []).map(vid).filter(Boolean).slice(0, 4) };
 });
 ipcMain.handle('home', async () => {
-  const t = await innertube(); const r = await t.getHomeFeed();
-  return (r.videos || []).map(vid).filter(Boolean);
+  const t = await innertube(); const out = [];
+  for (const q of [cfg.lang === 'ar' ? 'أناشيد وكرتون' : 'trending music', 'news today', 'documentary']) {
+    try { const r = await t.search(q); out.push(...(r.results || []).map(vid).filter(Boolean)); } catch {}
+    if (out.length > 20) break;
+  }
+  return out;
 });
+const CLIENTS = ['WEB', 'ANDROID_VR', 'TV', 'IOS', 'WEB_EMBEDDED'];
+let goodClient = null;
+async function loadInfo(t, id) {
+  const order = goodClient ? [goodClient, ...CLIENTS.filter(c => c !== goodClient)] : CLIENTS; const errs = [];
+  for (const client of order) {
+    try {
+      const info = await t.getInfo(id, { client });
+      const st = info.playability_status?.status;
+      if (st && st !== 'OK') { errs.push(client + ': ' + (info.playability_status.reason || st)); continue; }
+      if (!info.streaming_data) { errs.push(client + ': no streams'); continue; }
+      let mpd = null, url = null;
+      try { mpd = await info.toDash(); } catch (e) { errs.push(client + ' dash: ' + e.message); }
+      try { const f = info.chooseFormat({ type: 'video+audio', quality: 'best', client }); url = await f.decipher(t.session.player); } catch (e) { errs.push(client + ' url: ' + e.message); }
+      if (mpd || url) { goodClient = client; return { info, mpd, url, client }; }
+    } catch (e) { errs.push(client + ': ' + String(e.message || e).slice(0, 80)); }
+  }
+  throw new Error(errs.join(' | ').slice(0, 400) || 'no playable client');
+}
 ipcMain.handle('play', async (_e, id) => {
-  const t = await innertube(); const info = await t.getInfo(id);
-  const mpd = await info.toDash();
-  const related = (info.watch_next_feed || []).filter(x => x.type === 'CompactVideo' || x.id).map(vid).filter(Boolean).slice(0, 15);
+  const t = await innertube(); const { info, mpd, url, client } = await loadInfo(t, id);
+  const related = (info.watch_next_feed || []).map(vid).filter(Boolean).slice(0, 15);
   const cc = info.captions || {};
   const captions = { tracks: (cc.caption_tracks || []).map(x => ({ code: x.language_code, name: x.name?.text || x.language_code, url: x.base_url })), tl: (cc.translation_languages || []).map(l => ({ code: l.language_code, name: l.language_name?.text || l.language_code })) };
-  return { id, mpd, title: info.basic_info.title, channel: info.basic_info.author, related, captions };
+  return { id, mpd, url, client, title: info.basic_info.title, channel: info.basic_info.author, related, captions };
 });
 ipcMain.handle('cfg:get', () => cfg);
 ipcMain.handle('cfg:set', (_e, patch) => { Object.assign(cfg, patch); save(); return cfg; });
@@ -75,13 +98,13 @@ ipcMain.handle('download', async (e, { id, kind, quality, title }) => {
   const a = path.join(tmp, `mbg-${id}-a.m4a`), v = path.join(tmp, `mbg-${id}-v.mp4`);
   try {
     send('تحميل الصوت…');
-    await saveStream(await t.download(id, { type: 'audio', quality: 'best', format: 'mp4' }), a, n => send('تحميل الصوت ' + mb(n)));
+    await saveStream(await t.download(id, { type: 'audio', quality: 'best', format: 'mp4', client: goodClient || 'WEB' }), a, n => send('تحميل الصوت ' + mb(n)));
     let out;
     if (kind === 'mp3') {
       out = path.join(dir, safe + '.mp3'); send('تحويل إلى MP3…');
       await runFfmpeg(['-i', a, '-vn', '-codec:a', 'libmp3lame', '-b:a', '192k', out]);
     } else {
-      let s; try { s = await t.download(id, { type: 'video', quality: quality || 'best', format: 'mp4' }); } catch { s = await t.download(id, { type: 'video', quality: 'best', format: 'mp4' }); }
+      let s; try { s = await t.download(id, { type: 'video', quality: quality || 'best', format: 'mp4', client: goodClient || 'WEB' }); } catch { s = await t.download(id, { type: 'video', quality: 'best', format: 'mp4', client: goodClient || 'WEB' }); }
       await saveStream(s, v, n => send('تحميل الفيديو ' + mb(n)));
       out = path.join(dir, safe + '.mp4'); send('دمج الصوت والصورة…');
       await runFfmpeg(['-i', v, '-i', a, '-c', 'copy', '-movflags', '+faststart', out]);

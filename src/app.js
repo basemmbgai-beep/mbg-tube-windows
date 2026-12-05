@@ -1,15 +1,23 @@
 const $ = id => document.getElementById(id); let player, cur = null, ccBlob = null, repeat = false, cfg = {};
 function show(items) { $('list').style.display = 'grid'; $('pl').style.display = 'none'; $('list').innerHTML = ''; items.forEach(v => { const d = document.createElement('div'); d.className = 'c'; d.innerHTML = `<img src="${v.thumb}"><div>${esc(v.title)}<br><small>${esc(v.channel)} ${esc(v.dur)}</small></div>`; d.onclick = () => play(v.id); $('list').appendChild(d); }); }
 function esc(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function nativePlay(r) {
+  if (player) { try { player.reset(); } catch {} player = null; }
+  const v = $('v'); v.src = r.url; v.play().catch(() => {}); $('ql').innerHTML = '<option>تلقائي</option>';
+}
 async function play(id) {
-  $('list').style.display = 'none'; $('pl').style.display = 'block';
-  const r = await mbg.play(id); cur = r; $('ttl').textContent = r.title + ' — ' + r.channel;
-  const url = URL.createObjectURL(new Blob([r.mpd], { type: 'application/dash+xml' }));
-  if (player) player.reset(); player = dashjs.MediaPlayer().create(); player.initialize($('v'), url, true);
+  $('list').style.display = 'none'; $('pl').style.display = 'block'; $('ttl').textContent = 'جارٍ التحميل…';
+  let r; try { r = await mbg.play(id); } catch (e) { $('ttl').textContent = 'تعذّر التشغيل: ' + String(e.message || e).replace(/^Error invoking remote method 'play': (Error: )?/, ''); return; }
+  cur = r; $('ttl').textContent = r.title + ' — ' + r.channel + (r.client ? ' [' + r.client + ']' : '');
   setupCc(r);
+  if (!r.mpd) { if (r.url) nativePlay(r); return; }
+  const url = URL.createObjectURL(new Blob([r.mpd], { type: 'application/dash+xml' }));
+  if (player) { try { player.reset(); } catch {} } player = dashjs.MediaPlayer().create(); player.initialize($('v'), url, true);
+  player.on('error', ev => { const m = ev?.error?.message || ev?.error?.code || 'dash'; if (r.url) { $('ttl').textContent += ' — تبديل لتشغيل بسيط (' + m + ')'; nativePlay(r); } else $('ttl').textContent = 'خطأ في التشغيل: ' + m; });
   player.on('streamInitialized', () => { const q = $('ql'); q.innerHTML = '<option value="-1">تلقائي</option>'; player.getBitrateInfoListFor('video').forEach((b, i) => q.innerHTML += `<option value="${i}">${b.height}p</option>`); });
 }
-$('ql').onchange = e => { const i = +e.target.value; player.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: i < 0 } } } }); if (i >= 0) player.setQualityFor('video', i); };
+$('ql').onchange = e => { if (!player) return; const i = +e.target.value; player.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: i < 0 } } } }); if (i >= 0) player.setQualityFor('video', i); };
+$('v').onerror = () => { const c = $('v').error; if (c && !player) $('ttl').textContent += ' — خطأ في المشغّل: ' + (c.message || c.code); };
 $('v').onended = () => { if (repeat) { $('v').currentTime = 0; $('v').play(); } else if (cfg.autoplay === 'related' && cur?.related?.length) play(cur.related[0].id); };
 $('rep').onclick = () => { repeat = !repeat; $('rep').classList.toggle('on', repeat); };
 $('go').onclick = async () => show(await mbg.search($('q').value)); $('q').onkeydown = e => { if (e.key === 'Enter') $('go').click(); };
@@ -40,7 +48,7 @@ async function applyCc() {
 }
 $('cc').onchange = applyCc; $('tl').onchange = applyCc;
 async function dl(kind) {
-  if (!cur) return; const i = +$('ql').value; const h = i >= 0 ? player.getBitrateInfoListFor('video')[i]?.height : 0;
+  if (!cur) return; const i = +$('ql').value; const h = (player && i >= 0) ? player.getBitrateInfoListFor('video')[i]?.height : 0;
   try { const f = await mbg.download({ id: cur.id, kind, quality: h ? h + 'p' : 'best', title: cur.title }); window.lastFile = f; } catch {}
 }
 $('dlv').onclick = () => dl('video'); $('dla').onclick = () => dl('mp3');
