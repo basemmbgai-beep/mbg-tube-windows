@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, screen, session, shell } = require('electro
 const path = require('path'), fs = require('fs'), https = require('https'), os = require('os'), cp = require('child_process');
 const UPDATE_BASE = process.env.MBG_UPDATE_BASE || 'https://raw.githubusercontent.com/basemmbgai-beep/mbg-tube-releases/main/windows/';
 const VERSION = app.getVersion();
+const ffmpegPath = require('ffmpeg-static').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
 let win, yt, miniMode = false, saved = null;
 const cfgPath = path.join(app.getPath('userData'), 'settings.json');
 const cfg = Object.assign({ miniAnchor: 'icons', autoplay: 'related', lang: 'ar' }, safeRead());
@@ -28,7 +29,9 @@ ipcMain.handle('play', async (_e, id) => {
   const t = await innertube(); const info = await t.getInfo(id);
   const mpd = await info.toDash();
   const related = (info.watch_next_feed || []).filter(x => x.type === 'CompactVideo' || x.id).map(vid).filter(Boolean).slice(0, 15);
-  return { mpd, title: info.basic_info.title, channel: info.basic_info.author, related };
+  const cc = info.captions || {};
+  const captions = { tracks: (cc.caption_tracks || []).map(x => ({ code: x.language_code, name: x.name?.text || x.language_code, url: x.base_url })), tl: (cc.translation_languages || []).map(l => ({ code: l.language_code, name: l.language_name?.text || l.language_code })) };
+  return { id, mpd, title: info.basic_info.title, channel: info.basic_info.author, related, captions };
 });
 ipcMain.handle('cfg:get', () => cfg);
 ipcMain.handle('cfg:set', (_e, patch) => { Object.assign(cfg, patch); save(); return cfg; });
@@ -48,6 +51,41 @@ ipcMain.handle('update:install', async (_e, exe) => {
 function cmp(a, b) { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
 function getJson(u) { return new Promise((res, rej) => https.get(u, r => { let s = ''; r.on('data', c => s += c); r.on('end', () => { try { res(JSON.parse(s)); } catch (e) { rej(e); } }); }).on('error', rej)); }
 function download(u, dest) { return new Promise((res, rej) => https.get(u, r => { if (r.statusCode >= 300 && r.headers.location) return download(r.headers.location, dest).then(res, rej); const f = fs.createWriteStream(dest); r.pipe(f); f.on('finish', () => f.close(res)); }).on('error', rej)); }
+
+ipcMain.handle('cc:get', async (_e, { url, tl }) => {
+  const u = new URL(url); u.searchParams.set('fmt', 'vtt'); if (tl) u.searchParams.set('tlang', tl);
+  const r = await fetch(u); return await r.text();
+});
+function runFfmpeg(args) { return new Promise((res, rej) => { const p = cp.spawn(ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', ...args]); let err = ''; p.stderr.on('data', d => err += d); p.on('error', rej); p.on('close', c => c === 0 ? res() : rej(new Error(err || 'ffmpeg ' + c))); }); }
+async function saveStream(stream, file, onBytes) {
+  const { Utils } = await import('youtubei.js'); const ws = fs.createWriteStream(file); let n = 0;
+  for await (const c of Utils.streamToIterable(stream)) { ws.write(c); n += c.length; onBytes(n); }
+  await new Promise(r => ws.end(r));
+}
+ipcMain.handle('download', async (e, { id, kind, quality, title }) => {
+  const t = await innertube(); const send = (text, done) => e.sender.send('dl-progress', { id, text, done: !!done });
+  const dir = app.getPath('downloads'), tmp = os.tmpdir();
+  const safe = (title || id).replace(/[\\/:*?"<>|]/g, '_').slice(0, 80).trim() || id;
+  const mb = n => (n / 1048576).toFixed(1) + ' MB';
+  const a = path.join(tmp, `mbg-${id}-a.m4a`), v = path.join(tmp, `mbg-${id}-v.mp4`);
+  try {
+    send('تحميل الصوت…');
+    await saveStream(await t.download(id, { type: 'audio', quality: 'best', format: 'mp4' }), a, n => send('تحميل الصوت ' + mb(n)));
+    let out;
+    if (kind === 'mp3') {
+      out = path.join(dir, safe + '.mp3'); send('تحويل إلى MP3…');
+      await runFfmpeg(['-i', a, '-vn', '-codec:a', 'libmp3lame', '-b:a', '192k', out]);
+    } else {
+      let s; try { s = await t.download(id, { type: 'video', quality: quality || 'best', format: 'mp4' }); } catch { s = await t.download(id, { type: 'video', quality: 'best', format: 'mp4' }); }
+      await saveStream(s, v, n => send('تحميل الفيديو ' + mb(n)));
+      out = path.join(dir, safe + '.mp4'); send('دمج الصوت والصورة…');
+      await runFfmpeg(['-i', v, '-i', a, '-c', 'copy', '-movflags', '+faststart', out]);
+    }
+    send('تم الحفظ في التنزيلات', true); return out;
+  } catch (err) { send('فشل التحميل: ' + (err.message || err).toString().slice(0, 120), true); throw err; }
+  finally { for (const f of [a, v]) fs.unlink(f, () => {}); }
+});
+ipcMain.handle('reveal', (_e, f) => shell.showItemInFolder(f));
 
 function setMini(on) {
   if (!win) return;

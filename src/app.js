@@ -1,4 +1,4 @@
-const $ = id => document.getElementById(id); let player, cur = null, repeat = false, cfg = {};
+const $ = id => document.getElementById(id); let player, cur = null, ccBlob = null, repeat = false, cfg = {};
 function show(items) { $('list').style.display = 'grid'; $('pl').style.display = 'none'; $('list').innerHTML = ''; items.forEach(v => { const d = document.createElement('div'); d.className = 'c'; d.innerHTML = `<img src="${v.thumb}"><div>${esc(v.title)}<br><small>${esc(v.channel)} ${esc(v.dur)}</small></div>`; d.onclick = () => play(v.id); $('list').appendChild(d); }); }
 function esc(s) { return String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 async function play(id) {
@@ -6,6 +6,7 @@ async function play(id) {
   const r = await mbg.play(id); cur = r; $('ttl').textContent = r.title + ' — ' + r.channel;
   const url = URL.createObjectURL(new Blob([r.mpd], { type: 'application/dash+xml' }));
   if (player) player.reset(); player = dashjs.MediaPlayer().create(); player.initialize($('v'), url, true);
+  setupCc(r);
   player.on('streamInitialized', () => { const q = $('ql'); q.innerHTML = '<option value="-1">تلقائي</option>'; player.getBitrateInfoListFor('video').forEach((b, i) => q.innerHTML += `<option value="${i}">${b.height}p</option>`); });
 }
 $('ql').onchange = e => { const i = +e.target.value; player.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: i < 0 } } } }); if (i >= 0) player.setQualityFor('video', i); };
@@ -21,3 +22,26 @@ $('set').onclick = async () => {
 mbg.onMini(m => document.body.classList.toggle('mini', m));
 (async () => { cfg = await mbg.getCfg(); repeat = cfg.autoplay === 'repeat'; try { show(await mbg.home()); } catch { show([]); }
   try { const u = await mbg.checkUpdate(); if (u.newer && confirm('يوجد تحديث ' + u.latest + '. تحديث الآن؟')) mbg.installUpdate(u.exe); } catch {} })();
+
+function setupCc(r) {
+  const cc = $('cc'), tl = $('tl'); const t = r.captions || { tracks: [], tl: [] };
+  cc.innerHTML = '<option value="off">ترجمة: إيقاف</option>' + t.tracks.map((x, i) => `<option value="${i}">${esc(x.name)}</option>`).join('') + (t.tl.length && t.tracks.length ? '<option value="tr">ترجمة تلقائية…</option>' : '');
+  tl.innerHTML = t.tl.map(l => `<option value="${esc(l.code)}">${esc(l.name)}</option>`).join(''); tl.style.display = 'none';
+  clearTrack();
+}
+function clearTrack() { const v = $('v'); [...v.querySelectorAll('track')].forEach(x => x.remove()); [...v.textTracks].forEach(x => x.mode = 'disabled'); }
+async function applyCc() {
+  const r = cur; if (!r) return; const sel = $('cc').value; clearTrack(); $('tl').style.display = sel === 'tr' ? '' : 'none';
+  if (sel === 'off') return;
+  const tr = r.captions.tracks[sel === 'tr' ? 0 : +sel]; if (!tr) return;
+  const vtt = await mbg.getCc({ url: tr.url, tl: sel === 'tr' ? $('tl').value : '' });
+  const el = document.createElement('track'); el.kind = 'subtitles'; el.default = true; el.src = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+  $('v').appendChild(el); el.track.mode = 'showing';
+}
+$('cc').onchange = applyCc; $('tl').onchange = applyCc;
+async function dl(kind) {
+  if (!cur) return; const i = +$('ql').value; const h = i >= 0 ? player.getBitrateInfoListFor('video')[i]?.height : 0;
+  try { const f = await mbg.download({ id: cur.id, kind, quality: h ? h + 'p' : 'best', title: cur.title }); window.lastFile = f; } catch {}
+}
+$('dlv').onclick = () => dl('video'); $('dla').onclick = () => dl('mp3');
+mbg.onDl(v => { $('st').textContent = v.text; if (v.done && window.lastFile && v.text.startsWith('تم')) $('st').onclick = () => mbg.reveal(window.lastFile); });
