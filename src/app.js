@@ -45,3 +45,19 @@ async function dl(kind) {
 }
 $('dlv').onclick = () => dl('video'); $('dla').onclick = () => dl('mp3');
 mbg.onDl(v => { $('st').textContent = v.text; if (v.done && window.lastFile && v.text.startsWith('تم')) $('st').onclick = () => mbg.reveal(window.lastFile); });
+
+let sgTimer = null, sgId = 0;
+function hideSg() { $('sg').style.display = 'none'; }
+$('q').addEventListener('input', () => {
+  clearTimeout(sgTimer); const q = $('q').value.trim(); if (q.length < 2) return hideSg();
+  sgTimer = setTimeout(async () => {
+    const id = ++sgId; let r; try { r = await mbg.suggest(q); } catch { return; } if (id !== sgId) return;
+    const box = $('sg'); box.innerHTML = '';
+    r.texts.forEach(t => { const d = document.createElement('div'); d.className = 't'; d.textContent = '🔍 ' + t; d.onclick = () => { $('q').value = t; hideSg(); $('go').click(); }; box.appendChild(d); });
+    if (r.texts.length && r.videos.length) box.appendChild(document.createElement('hr'));
+    r.videos.forEach(v => { const d = document.createElement('div'); d.className = 'v'; d.innerHTML = `<img src="${v.thumb}"><div>${esc(v.title)}<br><small>${esc(v.channel)} ${esc(v.dur)}</small></div>`; d.onclick = () => { hideSg(); play(v.id); }; box.appendChild(d); });
+    box.style.display = (r.texts.length || r.videos.length) ? 'block' : 'none';
+  }, 250);
+});
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') { sgId++; hideSg(); } });
+document.addEventListener('click', e => { if (!e.target.closest('#sg') && e.target.id !== 'q') hideSg(); });

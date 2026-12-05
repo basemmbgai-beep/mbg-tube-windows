@@ -21,6 +21,11 @@ ipcMain.handle('search', async (_e, q) => {
   const t = await innertube(); const r = await t.search(q, { type: 'video' });
   return (r.results || []).filter(x => x.type === 'Video').map(vid).filter(Boolean);
 });
+ipcMain.handle('suggest', async (_e, q) => {
+  const t = await innertube();
+  const [s, r] = await Promise.all([t.getSearchSuggestions(q).catch(() => []), t.search(q, { type: 'video' }).catch(() => null)]);
+  return { texts: (s || []).slice(0, 6), videos: ((r && r.results) || []).filter(x => x.type === 'Video').map(vid).filter(Boolean).slice(0, 4) };
+});
 ipcMain.handle('home', async () => {
   const t = await innertube(); const r = await t.getHomeFeed();
   return (r.videos || []).map(vid).filter(Boolean);
@@ -39,13 +44,13 @@ ipcMain.handle('mini', (_e, on) => setMini(on));
 ipcMain.handle('version', () => VERSION);
 ipcMain.handle('update:check', async () => {
   const j = await getJson(UPDATE_BASE + 'version.json');
-  return { current: VERSION, latest: j.version, newer: cmp(j.version, VERSION) > 0, exe: j.exe || 'MBG-Tube-Windows.exe', size: j.size };
+  return { current: VERSION, latest: j.version, newer: cmp(j.version, VERSION) > 0, exe: j.exe || 'MBG-Tube-Setup.exe', size: j.size };
 });
 ipcMain.handle('update:install', async (_e, exe) => {
-  const portable = process.env.PORTABLE_EXECUTABLE_FILE; if (!portable) { shell.openExternal(UPDATE_BASE + exe); return 'manual'; }
-  const tmp = path.join(os.tmpdir(), 'MBG-Tube-new.exe'); await download(UPDATE_BASE + exe, tmp);
+  const setup = path.join(os.tmpdir(), 'MBG-Tube-Setup.exe'); await download(UPDATE_BASE + exe, setup);
   const bat = path.join(os.tmpdir(), 'mbg-update.bat');
-  fs.writeFileSync(bat, `@echo off\r\ntimeout /t 2 /nobreak >nul\r\nmove /y "${tmp}" "${portable}"\r\nstart "" "${portable}"\r\n`);
+  if (process.env.PORTABLE_EXECUTABLE_FILE) { shell.openPath(setup); app.quit(); return 'setup'; }
+  fs.writeFileSync(bat, `@echo off\r\ntimeout /t 2 /nobreak >nul\r\n"${setup}" /S\r\nstart "" "${process.execPath}"\r\n`);
   cp.spawn('cmd.exe', ['/c', bat], { detached: true, stdio: 'ignore' }).unref(); app.quit(); return 'ok';
 });
 function cmp(a, b) { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; }
@@ -102,7 +107,7 @@ function setMini(on) {
 }
 
 function createWindow() {
-  win = new BrowserWindow({ width: 1100, height: 720, minWidth: 800, minHeight: 500, title: 'MBG Tube', backgroundColor: '#0B1A2B', icon: path.join(__dirname, '..', 'build', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true } });
+  win = new BrowserWindow({ width: 1100, height: 720, minWidth: 800, minHeight: 500, title: 'MBG Tube', backgroundColor: '#0B1A2B', icon: path.join(__dirname, '..', 'build', 'icon.ico'), webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true } });
   win.removeMenu(); win.loadFile(path.join(__dirname, 'index.html'));
 }
 app.whenReady().then(() => {
